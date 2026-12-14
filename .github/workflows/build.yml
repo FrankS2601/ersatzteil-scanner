@@ -1,0 +1,62 @@
+name: Windows-Programm bauen
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Abhängigkeiten installieren
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Test mit simulierten Fotos
+        run: python -m tests.test_simuliert
+
+      - name: EXE bauen
+        run: >
+          pyinstaller --noconfirm --onefile --windowed
+          --name Ersatzteil-Scanner
+          --collect-data trimesh
+          --collect-submodules trimesh
+          --collect-all pillow_heif
+          --hidden-import mapbox_earcut
+          main.py
+
+      - name: Fertige EXE prüfen
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\Ersatzteil-Scanner.exe" -ArgumentList "--selbsttest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path selbsttest-fehler.txt) { Get-Content selbsttest-fehler.txt }
+            throw "Selbsttest der EXE fehlgeschlagen (Code $($p.ExitCode))"
+          }
+          Write-Host "Selbsttest OK"
+
+      - name: Marker-Vorlage erzeugen
+        run: python -c "from scanner import vorlage as V; V.vorlage_speichern('dist/Ersatzteil-Scanner Vorlage A4.pdf')"
+
+      - name: Download-Version veröffentlichen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          gh release delete aktuell --yes --cleanup-tag || true
+          gh release create aktuell \
+            "dist/Ersatzteil-Scanner.exe" \
+            "dist/Ersatzteil-Scanner Vorlage A4.pdf" \
+            --title "Ersatzteil-Scanner (aktuelle Version)" \
+            --notes "Automatisch gebaut aus ${GITHUB_SHA::7}. Ersatzteil-Scanner.exe herunterladen und starten."
